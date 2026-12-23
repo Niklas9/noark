@@ -1,0 +1,8 @@
+# Run every night at 03:15 in the scheduler's timezone.
+# Set noark.schedule = "15 3 * * *" and noark.schedule_timezone to that timezone.
+# Use UTC for both when possible. Cron timezone configuration differs by platform;
+# verify the local daemon's behavior instead of assuming CRON_TZ is supported.
+# Credentials are read by noark; no secret belongs on this line.
+15 3 * * * /usr/local/bin/noark run --config /etc/noark/noark.toml >> /var/log/noark.log 2>&1
+# For success heartbeats, inspect --result-json using docs/status.md; exit 0 alone
+# also includes no-work runs and must not announce a fresh backup.

@@ -1,0 +1,9 @@
+# Tests run on one thread. Several noark tests take the run lock (flock) or
+# write a fake `pg_dump`/`duckdb` script and execute it, and noark-recovery's
+# drill and recovery tests write fake PostgreSQL tools. With parallel tests in
+# one process, a child forked by another test briefly holds copies of those
+# file descriptors until it execs, which shows up as a spuriously held lock or
+# ETXTBSY ("Text file busy"). Both programs are single-threaded about this, so
+# it is a test-harness concern only. Serial costs under a second for noark.
+[env]
+RUST_TEST_THREADS = "1"

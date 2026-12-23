@@ -1,0 +1,117 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+# One workspace, two packages: noark (the writer, at the root) and
+# noark-recovery (the reader, in recovery/). Cargo commands that must cover
+# both pass --workspace; without it they check noark only (AGENTS.md).
+jobs:
+  lint:
+    name: fmt + clippy + deny + independence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: shellcheck install.sh tests/integration/setup-minio.sh tests/install/test-install.sh scripts/check-independence.sh
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: scripts/check-independence.sh
+      # release.yml builds each package on its own, with only its own dependency
+      # features; the steps above build both together.
+      - run: cargo check --locked -p noark
+      - run: cargo check --locked -p noark-recovery
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --workspace --all-features
+
+  test:
+    name: unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-features
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - run: go install filippo.io/age/cmd/age@v1.3.1
+      - run: cargo test -p noark --test encryption -- --ignored
+
+  # The test needs an OpenSSL with ML-DSA-65, which takes 3.5 or newer; the
+  # runner image may have an older one (Ubuntu 24.04 has 3.0). It runs in
+  # Debian 13, which has 3.5, as release.yml's checks do. The test itself
+  # fails if that OpenSSL has no ML-DSA-65.
+  install-script:
+    name: install.sh (signed test release)
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    steps:
+      - name: Install OpenSSL and curl
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl openssl
+          openssl version
+      - uses: actions/checkout@v4
+      - run: sh tests/install/test-install.sh
+
+  coverage:
+    name: coverage (100% lines)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo llvm-cov --workspace --all-features --ignore-filename-regex '(tests|testutil)\.rs$' --fail-under-lines 100
+
+  integration:
+    name: integration (MinIO + Postgres)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client zstd
+          curl -fsSL https://dl.min.io/client/mc/release/linux-amd64/mc -o /usr/local/bin/mc && sudo chmod +x /usr/local/bin/mc
+          curl -fsSL https://github.com/duckdb/duckdb/releases/latest/download/duckdb_cli-linux-amd64.zip -o /tmp/duckdb.zip && sudo unzip -o /tmp/duckdb.zip -d /usr/local/bin
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+      - run: go install filippo.io/age/cmd/age@v1.3.1
+      - run: docker compose -f docker-compose.test.yml up -d --wait
+      - run: ./tests/integration/setup-minio.sh
+      - run: NOARK_INTEGRATION=1 cargo test -p noark --all-features --test integration -- --ignored
+      - if: always()
+        run: docker compose -f docker-compose.test.yml down -v
+
+  drill:
+    name: noark-recovery PostgreSQL round-trip drill
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install PostgreSQL server tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          echo "NOARK_RECOVERY_PG_BINDIR=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - run: cargo test -p noark-recovery --all-features --lib -- --ignored

@@ -1,0 +1,49 @@
+# noark-recovery example inventory. Copy to /etc/noark-recovery/config.toml.
+# This file is trusted: remote reports never change what is expected here.
+# Credentials and private age identities are never written in it.
+
+[companion]
+# Catalogue and evidence ledger (SQLite). Created with mode 0600.
+ledger = "/var/lib/noark-recovery/ledger.sqlite3"
+# Private scratch space for downloads and decoded archives.
+scratch_dir = "/var/tmp/noark-recovery"
+# Catalogue older than this makes health unknown.
+max_catalogue_age = "2h"
+# Private age post-quantum identities (AGE-SECRET-KEY-PQ-1…, from
+# `age-keygen -pq`, age 1.3 or later) for decoding archives (mode 0600).
+# Classical X25519 identities are rejected.
+# identity_files = ["/etc/noark-recovery/age-identity.txt"]
+
+[storage]
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "acme-backups"
+path_style = false
+# A read-only key (list + get), never the writer's key. Either export
+#   NOARK_RECOVERY_ACCESS_KEY_ID and NOARK_RECOVERY_SECRET_ACCESS_KEY
+# or point at a 0600 file with KEY=VALUE lines:
+credentials_file = "/etc/noark-recovery/credentials"
+
+[verification]
+# Per `verify` run.
+max_bytes = "50GiB"
+max_duration = "2h"
+decode = true
+max_decoded_bytes = "1TiB"
+
+[[host]]
+name = "app1"
+# The writer's schedule and the timezone its external scheduler uses.
+schedule = "15 3 * * *"
+schedule_timezone = "UTC"
+grace = "6h"
+# Tiers that must exist, with the writer's UTC period rules.
+daily = true
+weekly = "sun"
+monthly = 1
+
+[[host.source]]
+name = "app-db"
+type = "postgres"
+max_backup_age = "26h"
+max_verification_age = "8d"

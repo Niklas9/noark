@@ -1,0 +1,51 @@
+[package]
+name = "noark-recovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Read-only companion for noark buckets: catalogue, health checks, verification, restore drills and guided recovery"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["backup", "s3", "restore", "postgres", "verification"]
+categories = ["command-line-utilities"]
+
+# Build profiles come from the workspace root (../Cargo.toml). This package
+# must never depend on noark, nor noark on it; see ../AGENTS.md.
+
+[dependencies]
+age = { version = "0.13.0", default-features = false }
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+bytes = "1.12.1"
+clap = { version = "4.6.6", features = ["derive"] }
+croner = { version = "4.0.0", default-features = false, features = ["jiff"] }
+futures = "0.3.34"
+getrandom = "0.4.3"
+hex = "0.4.3"
+jiff = { version = "0.2.35", features = ["serde"] }
+object_store = { version = "0.14.1", features = ["aws"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+# Not called directly: turns on rustls's `prefer-post-quantum` feature for the
+# reqwest client, so TLS offers hybrid X25519MLKEM768 key exchange first and
+# falls back to classical groups only for servers without it.
+rustls = { version = "0.23.46", default-features = false, features = ["prefer-post-quantum"] }
+rustix = { version = "1.1.4", features = ["fs", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "sync"] }
+tokio-util = { version = "0.7.19", features = ["io"] }
+toml = "1.1.6"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter", "fmt"] }
+url = "2.5.8"
+zstd = "0.14.0"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tokio = { version = "1.53.1", features = ["test-util"] }
+wiremock = "0.6.5"

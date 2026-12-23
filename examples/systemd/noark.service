@@ -1,0 +1,40 @@
+[Unit]
+Description=Write noark backups
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=noark
+Group=noark
+UMask=0077
+StateDirectory=noark
+StateDirectoryMode=0700
+# Configure state_dir=/var/lib/noark and temp_dir=/var/lib/noark/tmp.
+ExecStart=/usr/local/bin/noark --config /etc/noark/noark.toml run --result-json
+# A competing writer is benign for this service, but never a fresh backup.
+SuccessExitStatus=4
+TimeoutStartSec=6h
+TimeoutStopSec=30s
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/noark
+
+# Host resource controls apply to noark and the dump tools it starts (pg_dump,
+# duckdb, hooks). noark's own settings (zstd_threads, upload_concurrency,
+# upload_bandwidth, timeouts, [disk], [spool]) shape what the application
+# attempts; these directives are what the kernel enforces. See docs/config.md.
+Nice=10
+CPUWeight=50
+IOWeight=50
+MemoryHigh=512M
+MemoryMax=1G
+# Optional hard caps. Size MemoryMax for part size x upload_concurrency plus
+# zstd and dump-tool memory; reaching it terminates the run.
+#CPUQuota=200%
+#IOSchedulingClass=idle
+#IOReadBandwidthMax=/var/lib/postgresql 50M
+#TasksMax=64

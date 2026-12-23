@@ -1,0 +1,177 @@
+name: release
+
+# A `v*` tag releases both programs of the workspace, noark and noark-recovery,
+# as a tarball per program and target (docs/decisions.md §30).
+#
+# Every release is signed two ways (docs/decisions.md §28, §33 and §34):
+# - SHA256SUMS.mldsa65, a post-quantum ML-DSA-65 (FIPS 204) signature over
+#   SHA256SUMS made with OpenSSL 3.5 from the MLDSA_SECRET_KEY secret: the
+#   whole PEM file of an unencrypted ML-DSA-65 private key, as written by
+#   `openssl genpkey -algorithm ML-DSA-65`. install.sh and README.md carry its
+#   public key.
+# - a build provenance attestation for each tarball, keyless via Sigstore.
+# Keep the secret in the `release` environment and allow only `v*` tags to
+# deploy to it, so that no other ref can read the key.
+
+on:
+  push:
+    tags: ["v*"]
+
+# The build job runs the build scripts of third-party crates with this token,
+# so it only reads. The release job asks for what it writes.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.14.1
+      - run: cargo install cargo-zigbuild --locked
+      # One build per package, so that each binary gets only its own
+      # dependency features (docs/decisions.md §30).
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p noark
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }} -p noark-recovery
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          # A tarball per program: its binary, README, docs and examples, and the
+          # licence. noark's live at the repository root, noark-recovery's in
+          # recovery/.
+          package() { # PROGRAM DIRECTORY
+            name="$1-${version}-${{ matrix.target }}"
+            mkdir -p "dist/${name}"
+            cp "target/${{ matrix.target }}/release/$1" "$2/README.md" LICENSE "dist/${name}/"
+            cp -r "$2/docs" "$2/examples" "dist/${name}/"
+            tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+            (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
+          }
+          package noark .
+          package noark-recovery recovery
+      - name: Smoke test on a clean Debian image (native arch only)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          docker run --rm -v "$PWD/target/${{ matrix.target }}/release:/b:ro" debian:bookworm-slim \
+            sh -c '/b/noark version && /b/noark-recovery version'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # create the release
+      id-token: write # OIDC token for the attestation's Sigstore certificate
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Combined checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          cat *.sha256 > SHA256SUMS
+          rm -f *.sha256
+          ls -l
+      # ML-DSA takes OpenSSL 3.5 or newer, which the runner image may lack
+      # (Ubuntu 24.04 has 3.0). OpenSSL therefore runs in Debian 13, which has
+      # 3.5, and the step fails if that OpenSSL has no ML-DSA-65 after all.
+      # `-passin pass:` makes a password-protected key fail instead of waiting
+      # for a password.
+      - name: Sign SHA256SUMS with ML-DSA-65
+        env:
+          MLDSA_SECRET_KEY: ${{ secrets.MLDSA_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MLDSA_SECRET_KEY" ]; then
+            echo "::error::the MLDSA_SECRET_KEY secret is not set (docs/decisions.md §33)"
+            exit 1
+          fi
+          keys="$RUNNER_TEMP/mldsa"
+          trap 'rm -rf "$keys"' EXIT
+          (umask 077 && mkdir "$keys" && printf '%s\n' "$MLDSA_SECRET_KEY" > "$keys/release.key")
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e OWNER="$(id -u):$(id -g)" \
+            -v "$keys:/keys:ro" -v "$PWD/dist:/dist" debian:trixie-slim sh -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends openssl >/dev/null
+              openssl version
+              if ! openssl list -signature-algorithms | grep -q ML-DSA-65; then
+                echo "::error::this OpenSSL cannot make ML-DSA-65 signatures"
+                exit 1
+              fi
+              openssl pkeyutl -sign -rawin -passin pass: -inkey /keys/release.key \
+                -in /dist/SHA256SUMS -out /dist/SHA256SUMS.mldsa65 </dev/null
+              chown "$OWNER" /dist/SHA256SUMS.mldsa65
+            '
+      # The signed files go through install.sh as users get them, with the key
+      # it embeds, and the README must show that key: a secret that does not
+      # match the published key fails here instead of in users' installs.
+      # NOARK_REQUIRE_SIGNATURE=1 needs OpenSSL 3.5 or newer, so install.sh
+      # runs in Debian 13 too.
+      - name: Install from the signed files with install.sh
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mirror="$RUNNER_TEMP/mirror"
+          mkdir -p "$mirror/download/v$version"
+          cp dist/*.tar.gz dist/SHA256SUMS dist/SHA256SUMS.mldsa65 "$mirror/download/v$version/"
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e VERSION="$version" \
+            -v "$PWD/install.sh:/install.sh:ro" -v "$mirror:/mirror:ro" debian:trixie-slim sh -euc '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends curl openssl >/dev/null
+              for program in noark noark-recovery; do
+                NOARK_BASE_URL=file:///mirror NOARK_VERSION="$VERSION" NOARK_REQUIRE_SIGNATURE=1 \
+                  NOARK_PROGRAM="$program" NOARK_INSTALL_DIR=/tmp/bin sh /install.sh
+              done
+            '
+          # MLDSA_PUBKEY is a PEM block; its base64 lines, joined, must appear
+          # in the README, joined the same way.
+          key=$(awk '/^MLDSA_PUBKEY="/ { k = 1 } k { print } k && /"$/ { exit }' install.sh |
+            grep -v -- '-----' | tr -d '\n')
+          readme=$(tr -d '\n' < README.md)
+          if [ -z "$key" ] || [[ "$readme" != *"$key"* ]]; then
+            echo "::error::README.md does not show the ML-DSA-65 key that install.sh checks with"
+            exit 1
+          fi
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Verify the attestations with the README's command
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for f in dist/*.tar.gz; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
+          done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/SHA256SUMS.mldsa65
+          generate_release_notes: true

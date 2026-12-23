@@ -1,0 +1,76 @@
+{
+  "Rules": [
+    {
+      "ID": "noark-daily",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "daily/"
+      },
+      "Expiration": {
+        "Days": 7
+      }
+    },
+    {
+      "ID": "noark-weekly",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "weekly/"
+      },
+      "Expiration": {
+        "Days": 35
+      }
+    },
+    {
+      "ID": "noark-monthly",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "monthly/"
+      },
+      "Transitions": [
+        {
+          "Days": 90,
+          "StorageClass": "GLACIER"
+        }
+      ],
+      "Expiration": {
+        "Days": 365
+      }
+    },
+    {
+      "ID": "noark-runs",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "runs/"
+      },
+      "Expiration": {
+        "Days": 400
+      }
+    },
+    {
+      "ID": "noark-probes",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": "probe/"
+      },
+      "Expiration": {
+        "Days": 7
+      }
+    },
+    {
+      "ID": "noark-housekeeping",
+      "Status": "Enabled",
+      "Filter": {
+        "Prefix": ""
+      },
+      "Expiration": {
+        "ExpiredObjectDeleteMarker": true
+      },
+      "NoncurrentVersionExpiration": {
+        "NoncurrentDays": 30
+      },
+      "AbortIncompleteMultipartUpload": {
+        "DaysAfterInitiation": 2
+      }
+    }
+  ]
+}

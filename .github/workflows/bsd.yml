@@ -1,0 +1,57 @@
+name: bsd
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          copyback: false
+          prepare: pkg install -y rust cmake gmake perl5 age
+          run: |
+            set -eu
+            cargo test --locked --all-features
+            cargo test --locked --test encryption -- --ignored
+
+  openbsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          copyback: false
+          prepare: pkg_add rust cmake gmake llvm age
+          run: |
+            set -eu
+            cargo test --locked --all-features
+            cargo test --locked --test encryption -- --ignored
+
+  netbsd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/netbsd-vm@v1
+        with:
+          usesh: true
+          copyback: false
+          prepare: /usr/sbin/pkg_add rust cmake gmake perl clang age
+          run: |
+            set -eu
+            export PATH="/usr/pkg/bin:/usr/pkg/sbin:$PATH"
+            cargo test --locked --all-features
+            cargo test --locked --test encryption -- --ignored

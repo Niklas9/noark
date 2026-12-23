@@ -1,0 +1,93 @@
+[package]
+name = "noark"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Add-only backup client: dump Postgres/SQLite/DuckDB/files, zstd, upload to S3-compatible storage"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["backup", "s3", "postgres", "sqlite", "duckdb"]
+categories = ["command-line-utilities"]
+
+# Two packages, released together under one version: noark (this one, the
+# add-only writer) and noark-recovery (recovery/, the read-only reader). They
+# share these fields, the lock file and the profiles below, never code; see
+# AGENTS.md. Plain `cargo test` here covers noark only: pass --workspace.
+[workspace]
+members = ["recovery"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/niklas9/noark"
+
+[features]
+default = []
+# Honour NOARK_FAKE_NOW so tests can drive tier logic through the binary.
+test-clock = []
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+# Keep debug builds small: line tables for our own code, no debuginfo for
+# dependencies (aws-lc, reqwest and friends are large).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[dependencies]
+age = { version = "0.13.0", default-features = false }
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+bytes = "1.12.1"
+clap = { version = "4.6.6", features = ["derive"] }
+croner = { version = "4.0.0", default-features = false, features = ["jiff"] }
+url = "2.5.8"
+futures = "0.3.34"
+globset = "0.4.20"
+getrandom = "0.4.3"
+hex = "0.4.3"
+hostname = "0.4.2"
+http = "1.5.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.11.1", default-features = false }
+jiff = { version = "0.2.35", features = ["serde"] }
+object_store = { version = "0.14.1", features = ["aws"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "http2"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+# Not called directly: turns on rustls's `prefer-post-quantum` feature for the
+# reqwest client, so TLS offers hybrid X25519MLKEM768 key exchange first and
+# falls back to classical groups only for servers without it.
+rustls = { version = "0.23.46", default-features = false, features = ["prefer-post-quantum"] }
+rustix = { version = "1.1.4", features = ["fs", "process"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+tar = "0.4.46"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "time", "sync"] }
+tokio-util = { version = "0.7.19", features = ["io", "io-util", "rt"] }
+toml = "1.1.6"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter", "fmt"] }
+walkdir = "2.5.0"
+zstd = { version = "0.14.0", features = ["zstdmt"] }
+
+[dev-dependencies]
+# Turns on `test-clock` for every test build, so a plain `cargo test` works.
+# The CLI tests pin the time through NOARK_FAKE_NOW, which the binary only
+# honours with this feature. Release builds never see it (dev-dependencies
+# are not part of `cargo build` / `cargo install`).
+noark = { path = ".", features = ["test-clock"] }
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tokio = { version = "1.53.1", features = ["test-util"] }
+wiremock = "0.6.5"

@@ -1,0 +1,113 @@
+# noark example configuration. Copy to /etc/noark/noark.toml and edit.
+# Full reference: docs/config.md
+
+[noark]
+# Identifies this machine in object keys and the manifest. Defaults to the hostname.
+host = "app1"
+# Cron expression this config is scheduled with (five fields). Informational:
+# noark does not schedule itself, but the future observer needs it to know
+# when to expect backups.
+schedule = "15 3 * * *"
+# Grace period the observer should allow after the scheduled time.
+grace = "6h"
+# State file, lock file and spool live here.
+state_dir = "/var/lib/noark"
+# Raw SQLite/DuckDB scratch copies live here. Final artifacts are staged in spool/.
+# Budget for the largest raw copy; shared filesystems also need stored output space.
+temp_dir = "/var/tmp/noark"
+# zstd level 1..=22. 3 is a good default; 6-9 trades CPU for smaller objects.
+zstd_level = 3
+# 0 keeps synchronous compression; choose an explicit worker count up to 32.
+zstd_threads = 0
+# Upper bound for dumping + uploading one source.
+upload_timeout = "30m"
+# How often a run logs progress on stderr and refreshes active-run.json for
+# `noark status`; false disables both.
+progress_interval = "1m"
+
+[storage]
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "acme-backups"
+# Credentials are NOT in this file. Either export
+#   NOARK_ACCESS_KEY_ID and NOARK_SECRET_ACCESS_KEY
+# in cron's environment, or point at a 0600 file with KEY=VALUE lines:
+credentials_file = "/etc/noark/credentials"
+# true for MinIO and most self-hosted S3; false (virtual-hosted) for Scaleway/AWS.
+path_style = false
+# Multipart parts buffered/in flight (1..=16). Large artifacts grow the part size.
+upload_concurrency = 4
+# Optional aggregate request-payload limit for everything this run sends,
+# including replay and reports. Omit for unlimited. Waiting counts towards
+# upload_timeout and spool.replay_timeout.
+# upload_bandwidth = "10MiB/s"
+
+# Required: every backup is encrypted to age post-quantum recipients
+# (hybrid ML-KEM-768 + X25519). On the recovery machine, with age 1.3 or later:
+# `age-keygen -pq -o recovery.agekey`, then `age-keygen -y recovery.agekey`
+# prints the public age1pq1… recipient to paste here. Keep the private
+# identity off this host; see docs/encryption.md. noark refuses to run
+# until the placeholder is replaced.
+[encryption]
+recipients = ["<replace with your age1pq1… public recipient>"]
+
+[disk]
+min_free_bytes = "1GiB"
+initial_artifact_estimate = "256MiB"
+estimate_margin_percent = 25
+
+[spool]
+# Example budget: size this for your workload and expected outage duration.
+max_bytes = "20GiB"
+control_reserve_bytes = "16MiB"
+max_age = "7d"
+max_attempts = 10
+expiry_action = "quarantine"
+# Per queued entry; defaults to noark.upload_timeout.
+# replay_timeout = "30m"
+
+[tiers]
+# Every run writes to daily/.
+daily = true
+# A weekly/ copy is written on the first run in each week starting on this weekday (or false).
+weekly = "sun"
+# A monthly/ copy is written on the first run on or after this day of month (or false).
+monthly = 1
+
+[[source]]
+name = "app-db"
+type = "postgres"
+# libpq DSN or URL WITHOUT a password. Put the password in ~/.pgpass of the
+# user that runs cron, or export PGPASSWORD. noark refuses DSNs with passwords.
+dsn = "postgresql://noark@localhost:5432/app"
+# Optional path override.
+# pg_dump = "/usr/lib/postgresql/16/bin/pg_dump"
+extra_args = ["--no-owner"]
+
+[[source]]
+name = "cache-db"
+type = "sqlite"
+path = "/srv/app/cache.sqlite"
+# Run PRAGMA quick_check during `noark check`. Disable for very large databases.
+quick_check = true
+
+[[source]]
+name = "analytics"
+type = "duckdb"
+path = "/srv/app/analytics.duckdb"
+# Optional path override.
+# duckdb = "/usr/local/bin/duckdb"
+# "copy" (default): duckdb CLI attaches read-only and COPY FROM DATABASE into a fresh file.
+# "filecopy": tar the .duckdb (+ .wal) files. Only correct if nothing writes meanwhile;
+# use pre_command / post_command to pause the writer.
+mode = "copy"
+# pre_command = "systemctl stop analytics-writer"
+# post_command = "systemctl start analytics-writer"
+
+[[source]]
+name = "uploads"
+type = "files"
+# Paths or globs. Directories are archived recursively; symlinks are stored as symlinks.
+paths = ["/srv/app/uploads", "/var/log/app/*.log"]
+# Globs matched against the full path; `*` does not cross `/`, `**` does.
+exclude = ["**/*.tmp"]

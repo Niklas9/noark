@@ -1,0 +1,11 @@
+[Unit]
+Description=Run noark each morning in UTC
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+Persistent=true
+AccuracySec=1s
+Unit=noark.service
+
+[Install]
+WantedBy=timers.target
